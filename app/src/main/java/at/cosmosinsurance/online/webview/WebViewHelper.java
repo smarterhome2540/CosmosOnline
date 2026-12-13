@@ -7,7 +7,6 @@ import static at.cosmosinsurance.online.MainActivity.REQUEST_SELECT_FILE;
 import android.annotation.SuppressLint;
 import android.annotation.TargetApi;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
@@ -15,11 +14,13 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.net.ConnectivityManager;
-import android.net.NetworkInfo;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.os.Handler;
+import android.os.Looper;
 import android.os.Message;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
@@ -35,6 +36,8 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -46,17 +49,21 @@ import at.cosmosinsurance.online.ui.UIManager;
 public class WebViewHelper {
     // Instance variables
     private Activity activity;
+    private Context context;
     private UIManager uiManager;
     private WebView webView;
     private WebSettings webSettings;
+    private MaterialAlertDialogBuilder alertDialog;
     public ValueCallback<Uri[]> uploadMessage;
     public ValueCallback<Uri> mUploadMessage;
 
     public WebViewHelper(Activity activity, UIManager uiManager) {
         this.activity = activity;
+        this.context = activity.getApplicationContext();
         this.uiManager = uiManager;
         this.webView = (WebView) activity.findViewById(R.id.webView);
         this.webSettings = webView.getSettings();
+        this.alertDialog = new MaterialAlertDialogBuilder(activity);
         WebView.setWebContentsDebuggingEnabled(false);
     }
 
@@ -64,24 +71,25 @@ public class WebViewHelper {
         return this.webView;
     }
 
-    /**
-     * Simple helper method checking if connected to Network.
-     * Doesn't check for actual Internet connection!
-     *
-     * @return {boolean} True if connected to Network.
-     */
-    private boolean isNetworkAvailable() {
-        ConnectivityManager manager =
-                (ConnectivityManager) activity.getSystemService(Context.CONNECTIVITY_SERVICE);
-        NetworkInfo networkInfo = manager.getActiveNetworkInfo();
+  
 
-        boolean isAvailable = false;
-        if (networkInfo != null && networkInfo.isConnected()) {
-            // Wifi or Mobile Network is present and connected
-            isAvailable = true;
-        }
-        return isAvailable;
-    }
+    // Checking if internet/network is available
+	private boolean isNetworkAvailable() {
+		ConnectivityManager connectivityManager = (ConnectivityManager) activity.getSystemService(Context.CONNECTIVITY_SERVICE);
+		if (connectivityManager == null) {
+			return false; // Handling the absence of ConnectivityManager as needed
+		}
+		Network network = connectivityManager.getActiveNetwork();
+		if (network == null) {
+			return false;
+		}
+		NetworkCapabilities networkCapabilities = connectivityManager.getNetworkCapabilities(network);
+		return networkCapabilities != null &&
+				(networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+						networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+						networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+						networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN));
+	}
 
     // manipulate cache settings to make sure our PWA gets updated
     private void useCache(Boolean use) {
@@ -115,22 +123,15 @@ public class WebViewHelper {
         webSettings.setMediaPlaybackRequiresUserGesture(false);
 
         // PWA settings
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.KITKAT) {
-            webSettings.setDatabasePath(activity.getApplicationContext().getFilesDir().getAbsolutePath());
-        }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN_MR2) {
-            webSettings.setAppCacheMaxSize(Long.MAX_VALUE);
-        }
         webSettings.setDomStorageEnabled(true);
-        webSettings.setAppCachePath(activity.getApplicationContext().getCacheDir().getAbsolutePath());
-        webSettings.setAppCacheEnabled(true);
         webSettings.setDatabaseEnabled(true);
 
         // enable mixed content mode conditionally
-        if (Constants.ENABLE_MIXED_CONTENT
-                && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+        if (Constants.ENABLE_MIXED_CONTENT) {
             webSettings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
-        }
+        }else{
+            webSettings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        }   
 
         // retrieve content from cache primarily if not connected
         forceCacheIfOffline();
@@ -156,7 +157,6 @@ public class WebViewHelper {
                 WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
                 transport.setWebView(newWebView);
                 resultMsg.sendToTarget();
-
                 // Set up a WebViewClient to handle the new WebView
                 newWebView.setWebViewClient(new WebViewClient() {
                     @Override
@@ -166,18 +166,7 @@ public class WebViewHelper {
                         return true;
                     }
                 });
-
                 return true;
-            }
-
-            // For 3.0+ Devices (Start)
-            // onActivityResult attached before constructor
-            protected void openFileChooser(ValueCallback uploadMsg, String acceptType) {
-                mUploadMessage = uploadMsg;
-                Intent i = new Intent(Intent.ACTION_GET_CONTENT);
-                i.addCategory(Intent.CATEGORY_OPENABLE);
-                i.setType("*/*");
-                activity.startActivityForResult(Intent.createChooser(i, "File Browser"), FILECHOOSER_RESULTCODE);
             }
 
             // For Lollipop 5.0+ Devices
@@ -203,27 +192,10 @@ public class WebViewHelper {
                     activity.startActivityForResult(intent, REQUEST_SELECT_FILE);
                 } catch (ActivityNotFoundException e) {
                     uploadMessage = null;
-                    Toast.makeText(activity.getApplicationContext(), "Cannot Open File Chooser", Toast.LENGTH_LONG).show();
+                    Toast.makeText(context, "Cannot Open File Chooser", Toast.LENGTH_LONG).show();
                     return false;
                 }
                 return true;
-            }
-
-
-            public void showFileChooser(ValueCallback<String[]> filePathCallback,
-                                        String acceptType, boolean paramBoolean) {
-                Intent i = new Intent(Intent.ACTION_GET_CONTENT);
-                i.addCategory(Intent.CATEGORY_OPENABLE);
-                i.setType("*/*");
-                activity.startActivityForResult(Intent.createChooser(i, "File Chooser"), FILECHOOSER_RESULTCODE);
-            }
-
-            public void showFileChooser(ValueCallback<String[]> uploadFileCallback,
-                                        FileChooserParams fileChooserParams) {
-                Intent i = new Intent(Intent.ACTION_GET_CONTENT);
-                i.addCategory(Intent.CATEGORY_OPENABLE);
-                i.setType("*/*");
-                activity.startActivityForResult(Intent.createChooser(i, "File Chooser"), FILECHOOSER_RESULTCODE);
             }
 
             // update ProgressBar
@@ -235,24 +207,22 @@ public class WebViewHelper {
 
             @Override
             public boolean onJsConfirm(WebView view, String url, String message, final JsResult result) {
-                new AlertDialog.Builder(webView.getContext())
-                        .setMessage(message)
-                        .setPositiveButton(android.R.string.ok,
-                                new DialogInterface.OnClickListener() {
-                                    public void onClick(DialogInterface dialog, int which) {
-                                        result.confirm();
-                                    }
-                                })
-                        .setNegativeButton(android.R.string.cancel,
-                                new DialogInterface.OnClickListener() {
-                                    public void onClick(DialogInterface dialog, int which) {
-                                        result.cancel();
-                                    }
-                                })
-                        .create()
-                        .show();
-
-                return true;
+                alertDialog.setMessage(message);
+                alertDialog.setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
+                     @Override
+                     public void onClick(DialogInterface dialog, int which) {
+                          result.confirm();
+                     }
+                });
+                alertDialog.setNegativeButton(android.R.string.cancel, new DialogInterface.OnClickListener() {
+                     @Override
+                     public void onClick(DialogInterface dialog, int which) {
+                          result.cancel();
+                     }
+               });
+               alertDialog.create();
+               alertDialog.show();
+               return true;
             }
         });
 
@@ -265,46 +235,32 @@ public class WebViewHelper {
             }
 
             // handle loading error by showing the offline screen
-            @Deprecated
-            @Override
-            public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
-                    handleLoadError(errorCode);
-                }
-            }
-
-            @TargetApi(Build.VERSION_CODES.M)
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    // new API method calls this on every error for each resource.
-                    // we only want to interfere if the page itself got problems.
-                    String url = request.getUrl().toString();
-                    if (view.getUrl().equals(url)) {
-                        handleLoadError(error.getErrorCode());
-                    }
+                // new API method calls this on every error for each resource.
+                // we only want to interfere if the page itself got problems.
+                String url = request.getUrl().toString();
+                if (view.getUrl().equals(url)) {
+                    handleLoadError(error.getErrorCode());
                 }
             }
 
             //Handle if request comes from same hostname. If not, it may be an intent
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-
                 if ((String.valueOf(request.getUrl())).contains(Constants.getWebAppHost())) {
                     view.loadUrl(String.valueOf(request.getUrl()));
                 } else {
                     Intent intent = new Intent(Intent.ACTION_VIEW, request.getUrl());
                     view.getContext().startActivity(intent);
                 }
-
                 return true;
             }
         });
 
         webView.setDownloadListener(new DownloadListener() {
             @Override
-            public void onDownloadStart(String url, String userAgent, String contentDisposition,
-                                        String mimeType, long contentLength) {
+            public void onDownloadStart(String url, String userAgent, String contentDisposition, String mimeType, long contentLength) {
                 DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
                 // Set MIME type based on file extension
                 String fileExtension = MimeTypeMap.getFileExtensionFromUrl(url);
@@ -321,12 +277,10 @@ public class WebViewHelper {
                 request.setTitle(URLUtil.guessFileName(url, contentDisposition, contentType));
                 request.allowScanningByMediaScanner();
                 request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,
-                        URLUtil.guessFileName(url, contentDisposition, mimeType));
-                DownloadManager downloadManager = (DownloadManager) activity.getApplicationContext().getSystemService(DOWNLOAD_SERVICE);
+                request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, URLUtil.guessFileName(url, contentDisposition, mimeType));
+                DownloadManager downloadManager = (DownloadManager) context.getSystemService(DOWNLOAD_SERVICE);
                 final long downloadId = downloadManager.enqueue(request);
-
-                Toast.makeText(activity.getApplicationContext(), "Downloading File", Toast.LENGTH_SHORT).show();
+                Toast.makeText(context, "Downloading File", Toast.LENGTH_SHORT).show();
             }
         });
     }
@@ -342,11 +296,11 @@ public class WebViewHelper {
     }
 
     // show "no app found" dialog
-    private void showNoAppDialog(Activity thisActivity) {
-        new AlertDialog.Builder(thisActivity)
-                .setTitle(R.string.noapp_heading)
-                .setMessage(R.string.noapp_description)
-                .show();
+    private void showNoAppDialog() {
+        alertDialog.setTitle(R.string.noapp_heading);
+        alertDialog.setMessage(R.string.noapp_description);
+        alertDialog.create();
+        alertDialog.show();
     }
 
     // handle load errors
@@ -355,7 +309,7 @@ public class WebViewHelper {
             uiManager.setOffline(true);
         } else {
             // Unsupported Scheme, recover
-            new Handler().postDelayed(new Runnable() {
+            new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
                 @Override
                 public void run() {
                     goBack();
@@ -372,16 +326,16 @@ public class WebViewHelper {
         } else {
             mimes = Arrays.asList(mimeTypes);
         }
-        MimeTypeMap mtm = MimeTypeMap.getSingleton();
+        MimeTypeMap mimeTypeMap = MimeTypeMap.getSingleton();
         for (String mime : mimes) {
             if (mime != null && mime.trim().startsWith(".")) {
                 String extensionWithoutDot = mime.trim().substring(1, mime.trim().length());
-                String derivedMime = mtm.getMimeTypeFromExtension(extensionWithoutDot);
+                String derivedMime = mimeTypeMap.getMimeTypeFromExtension(extensionWithoutDot);
                 if (derivedMime != null && !results.contains(derivedMime)) {
                     // adds valid mime type derived from the file extension
                     results.add(derivedMime);
                 }
-            } else if (mtm.getExtensionFromMimeType(mime) != null && !results.contains(mime)) {
+            } else if (mimeTypeMap.getExtensionFromMimeType(mime) != null && !results.contains(mime)) {
                 // adds valid mime type checked agains file extensions mappings
                 results.add(mime);
             }
@@ -404,10 +358,10 @@ public class WebViewHelper {
                 if (intent.resolveActivity(activity.getPackageManager()) != null) {
                     activity.startActivity(intent);
                 } else {
-                    showNoAppDialog(activity);
+                    showNoAppDialog();
                 }
             } catch (Exception e) {
-                showNoAppDialog(activity);
+                showNoAppDialog();
             }
 
             view.loadUrl(Constants.getWebAppUrl());
