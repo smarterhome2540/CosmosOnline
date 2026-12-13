@@ -4,12 +4,17 @@ public class Constants {
     public Constants(){}
     // Root page
     public static String getWebAppUrl() {
-        return BuildConfig.DEBUG ? "https://test.cosmosins.com/" : "https://cosmosinsurance.cy/";
+        return "https://www.sacrt.com";
     }
 
     public static String getWebAppHost() {
-        return BuildConfig.DEBUG ? "test.cosmosins.com" : "cosmosinsurance.cy";
-    }
+        return "www.sacrt.com";
+
+    public static String getWebAppDomain() {
+        return "sacrt.com";
+      
+
+      
 
 	// User Agent tweaks
     public static boolean POSTFIX_USER_AGENT = true; // set to true to append USER_AGENT_POSTFIX to user agent
