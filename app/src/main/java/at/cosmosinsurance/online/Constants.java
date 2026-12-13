@@ -9,10 +9,11 @@ public class Constants {
 
     public static String getWebAppHost() {
         return "www.sacrt.com";
+    }   
 
     public static String getWebAppDomain() {
         return "sacrt.com";
-      
+    }     
 
       
 
