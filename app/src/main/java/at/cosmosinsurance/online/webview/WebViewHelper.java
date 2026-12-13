@@ -392,7 +392,7 @@ public class WebViewHelper {
     // handle external urls
     private boolean handleUrlLoad(WebView view, String url) {
         // prevent loading content that isn't ours
-        if (!url.startsWith(Constants.getWebAppUrl()) && !url.contains("jccsecure.com")) {
+        if (!url.startsWith(Constants.getWebAppUrl()) && !url.contains(Constants.getWebAppDomain())) {
             // stop loading
             // stopping only would cause the PWA to freeze, need to reload the app as a workaround
 //            view.stopLoading();
